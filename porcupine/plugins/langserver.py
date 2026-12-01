@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import enum
 import json
 import dataclasses
 import itertools
@@ -115,7 +116,6 @@ class NonBlockingIO:
 
     def write(self, body_json: dict[str, Any]) -> None:
         body = json.dumps(body_json).encode("utf-8")
-        print("SEND:", body_json)
         self._write_queue.put(f"Content-Length: {len(body)}\r\n\r\n".encode("ascii") + body)
 
 
@@ -213,6 +213,13 @@ class LangServerConfig:
     command: str
     language_id: str
     settings: Any = dataclasses.field(default_factory=dict)
+
+
+class DiagnosticSeverity(enum.IntEnum):
+    Error = 1
+    Warning = 2
+    Information = 3
+    Hint = 4
 
 
 class LangServer:
@@ -430,6 +437,45 @@ class LangServer:
                 #    },
                 #)
 
+            case {"method": "textDocument/publishDiagnostics", "params": params}:
+                matching_tabs = [
+                    tab
+                    for tab in self.tabs_opened
+                    if tab.path is not None and tab.path.as_uri() == params['uri']
+                ]
+                if not matching_tabs:
+                    # Some langservers send diagnostics to closed tabs
+                    self.log.debug(f"textDocument/publishDiagnostics sent to closed tab: {lsp_event}")
+                    return
+                [tab] = matching_tabs
+
+                tab.event_generate(
+                    "<<SetUnderlines>>",
+                    data=underlines.Underlines(
+                        id="diagnostics",
+                        underline_list=[
+                            underlines.Underline(
+                                start=_position_lsp2tk(diagnostic['range']['start']),
+                                end=_position_lsp2tk(diagnostic['range']['end']),
+                                # TODO: fancier tooltips? there's at least code, codeDescription, source
+                                tooltip_text=((diagnostic['source'] + ': ' if 'source' in diagnostic else '') + diagnostic['message']),
+                                color=(
+                                    "red"
+                                    # TODO: there are plenty of other severities than ERROR and WARNING
+                                    if diagnostic.get("severity", DiagnosticSeverity.Error) == DiagnosticSeverity.Error
+                                    else "orange"
+                                ),
+                            )
+                            for diagnostic in sorted(
+                                params['diagnostics'],
+                                # error red underlines should be shown over orange warning underlines
+                                key=(lambda diagn: diagn.get("severity", DiagnosticSeverity.Error)),
+                                reverse=True,
+                            )
+                        ],
+                    ),
+                )
+
             case _:
                 raise NotImplementedError(json.dumps(lsp_event, indent=2))
 
@@ -480,45 +526,6 @@ class LangServer:
 #                        for item in sorted(
 #                            lsp_event.completion_list.items,
 #                            key=(lambda item: item.sortText or item.label),
-#                        )
-#                    ],
-#                ),
-#            )
-#            return
-#
-#        if isinstance(lsp_event, lsp.PublishDiagnostics):
-#            matching_tabs = [
-#                tab
-#                for tab in self.tabs_opened
-#                if tab.path is not None and tab.path.as_uri() == lsp_event.uri
-#            ]
-#            if not matching_tabs:
-#                # Some langservers send diagnostics to closed tabs
-#                self.log.debug(f"PublishDiagnostics sent to closed tab: {lsp_event}")
-#                return
-#            [tab] = matching_tabs
-#
-#            tab.event_generate(
-#                "<<SetUnderlines>>",
-#                data=underlines.Underlines(
-#                    id="diagnostics",
-#                    underline_list=[
-#                        underlines.Underline(
-#                            start=_position_lsp2tk(diagnostic.range.start),
-#                            end=_position_lsp2tk(diagnostic.range.end),
-#                            tooltip_text=_get_diagnostic_string(diagnostic),
-#                            # TODO: there are plenty of other severities than ERROR and WARNING
-#                            color=(
-#                                "red"
-#                                if diagnostic.severity == lsp.DiagnosticSeverity.ERROR
-#                                else "orange"
-#                            ),
-#                        )
-#                        for diagnostic in sorted(
-#                            lsp_event.diagnostics,
-#                            # error red underlines should be shown over orange warning underlines
-#                            key=(lambda diagn: diagn.severity or lsp.DiagnosticSeverity.WARNING),
-#                            reverse=True,
 #                        )
 #                    ],
 #                ),
