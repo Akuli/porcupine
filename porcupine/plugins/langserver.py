@@ -3,24 +3,22 @@
 from __future__ import annotations
 
 import collections
-import enum
-import json
 import dataclasses
+import enum
 import itertools
+import json
 import logging
 import os
-import pprint
 import queue
 import re
-import signal
 import subprocess
 import sys
 import threading
 import tkinter
-from tkinter import ttk, messagebox
 from collections.abc import Iterator
 from functools import partial
 from pathlib import Path
+from tkinter import messagebox, ttk
 from typing import IO, Any, Optional
 from urllib.request import url2pathname
 
@@ -28,7 +26,7 @@ if sys.platform != "win32":
     import fcntl
 
 from porcupine import __version__ as porcupine_version
-from porcupine import get_tab_manager, tabs, textutils, utils, menubar, textutils
+from porcupine import get_tab_manager, menubar, tabs, textutils, utils
 from porcupine.plugins import autocomplete, hover, jump_to_definition, python_venv, underlines
 
 global_log = logging.getLogger(__name__)
@@ -46,6 +44,7 @@ CHUNK_SIZE = 64 * 1024
 
 
 if sys.platform == "win32":
+
     def _stream_to_queue(stream: IO[bytes], queue: queue.Queue[bytes]) -> None:
         while True:
             # for whatever reason, nothing works unless i go ONE BYTE at a
@@ -72,8 +71,12 @@ class NonBlockingIO:
         if sys.platform == "win32":
             self._stdout_read_queue: queue.Queue[bytes] = queue.Queue()
             self._stderr_read_queue: queue.Queue[bytes] = queue.Queue()
-            threading.Thread(target=_stream_to_queue, args=[process.stdout, self._stdout_read_queue], daemon=True).start()
-            threading.Thread(target=_stream_to_queue, args=[process.stderr, self._stderr_read_queue], daemon=True).start()
+            threading.Thread(
+                target=_stream_to_queue, args=[process.stdout, self._stdout_read_queue], daemon=True
+            ).start()
+            threading.Thread(
+                target=_stream_to_queue, args=[process.stderr, self._stderr_read_queue], daemon=True
+            ).start()
         else:
             # this works because we don't use .readline()
             # https://stackoverflow.com/a/1810703
@@ -162,9 +165,9 @@ def _file_url_to_path(file_url: str) -> Path:
 
 
 # TODO: get jump-to-definition working again
-#def _get_jump_paths_and_ranges(
+# def _get_jump_paths_and_ranges(
 #    locations: list[lsp.Location | lsp.LocationLink] | lsp.Location | None,
-#) -> Iterator[tuple[Path, lsp.Range]]:
+# ) -> Iterator[tuple[Path, lsp.Range]]:
 #    if locations is None:
 #        locations = []
 #    if not isinstance(locations, list):
@@ -176,9 +179,9 @@ def _file_url_to_path(file_url: str) -> Path:
 
 
 # TODO: get hovers to work again
-#def _get_hover_string(
+# def _get_hover_string(
 #    hover_contents: list[lsp.MarkedString | str] | lsp.MarkedString | lsp.MarkupContent | str,
-#) -> str:
+# ) -> str:
 #    if isinstance(hover_contents, (lsp.MarkedString, lsp.MarkupContent)):
 #        return hover_contents.value
 #    if isinstance(hover_contents, list):
@@ -229,14 +232,14 @@ class LangServer:
         self._stderr_buffer = b""
         self.stderr_lines: collections.deque[str] = collections.deque(maxlen=100)
 
-        #self._lsp_client = lsp.Client(trace="verbose", root_uri=)
+        # self._lsp_client = lsp.Client(trace="verbose", root_uri=)
 
         # TODO: get autocomplete to work again
-        #self._autocompletion_requests: dict[lsp.Id, tuple[tabs.FileTab, autocomplete.Request]] = {}
+        # self._autocompletion_requests: dict[lsp.Id, tuple[tabs.FileTab, autocomplete.Request]] = {}
         # TODO: get jump to definition to work again
-        #self._jump2def_requests: dict[lsp.Id, tabs.FileTab] = {}
+        # self._jump2def_requests: dict[lsp.Id, tabs.FileTab] = {}
         # TODO: get hovers working again
-        #self._hover_requests: dict[lsp.Id, tuple[tabs.FileTab, str]] = {}
+        # self._hover_requests: dict[lsp.Id, tuple[tabs.FileTab, str]] = {}
 
         # Used for IDs and versions
         self._counter = itertools.count()
@@ -247,33 +250,36 @@ class LangServer:
         self._initialize_request_id = next(self._counter)
         self._shutdown_request_id: int | None = None
 
-        self.write({
-            "jsonrpc": "2.0",
-            "id": self._initialize_request_id,
-            "method": "initialize",
-            "params": {
-                "processId": os.getpid(),
-                "clientInfo": {
-                    "name": "Porcupine",
-                    "version": porcupine_version,
+        self.write(
+            {
+                "jsonrpc": "2.0",
+                "id": self._initialize_request_id,
+                "method": "initialize",
+                "params": {
+                    "processId": os.getpid(),
+                    "clientInfo": {"name": "Porcupine", "version": porcupine_version},
+                    # TODO: this is somewhat deprecated, workspaceFolders might be better
+                    "rootUri": project_root.as_uri(),
+                    # TODO: User provided initialization options. initializationOptions?: LSPAny;
+                    "capabilities": {
+                        # Empty for now, because we don't support any of these optional things yet.
+                    },
                 },
-                # TODO: this is somewhat deprecated, workspaceFolders might be better
-                "rootUri": project_root.as_uri(),
-                # TODO: User provided initialization options. initializationOptions?: LSPAny;
-                "capabilities": {
-                    # Empty for now, because we don't support any of these optional things yet.
-                },
-            },
-        })
+            }
+        )
 
     def write(self, body_json: dict[str, Any]) -> None:
         body = json.dumps(body_json)
         self.log.debug(f"writing to stdin: {body}")
         body_bytes = body.encode("utf-8")
-        self._io.stdin_queue.put(f"Content-Length: {len(body_bytes)}\r\n\r\n".encode("ascii") + body_bytes)
+        self._io.stdin_queue.put(
+            f"Content-Length: {len(body_bytes)}\r\n\r\n".encode("ascii") + body_bytes
+        )
 
     def is_active(self) -> bool:
-        return self._initialized and self._shutdown_request_id is None and self.process.poll() is None
+        return (
+            self._initialized and self._shutdown_request_id is None and self.process.poll() is None
+        )
 
     def get_status_string(self) -> str:
         exit_code = self.process.poll()
@@ -288,7 +294,10 @@ class LangServer:
         self._stdout_buffer += self._io.read_stdout()
         while b"\r\n\r\n" in self._stdout_buffer:
             headers, the_rest = self._stdout_buffer.split(b"\r\n\r\n", maxsplit=1)
-            [content_length] = map(int, re.findall(r'Content-Length: (\d+)', headers.decode("ascii"), flags=re.IGNORECASE))
+            [content_length] = map(
+                int,
+                re.findall(r"Content-Length: (\d+)", headers.decode("ascii"), flags=re.IGNORECASE),
+            )
             if len(the_rest) < content_length:
                 # We haven't received enough yet.
                 break
@@ -309,18 +318,20 @@ class LangServer:
         config = tab.settings.get("langserver", Optional[LangServerConfig])
         assert tab.path is not None
 
-        self.write({
-            "jsonrpc": "2.0",
-            "method": "textDocument/didOpen",
-            "params": {
-                "textDocument": {
-                    "uri": tab.path.as_uri(),
-                    "languageId": config.language_id,
-                    "version": next(self._counter),
-                    "text": tab.textwidget.get("1.0", "end - 1 char"),
-                }
-            },
-        })
+        self.write(
+            {
+                "jsonrpc": "2.0",
+                "method": "textDocument/didOpen",
+                "params": {
+                    "textDocument": {
+                        "uri": tab.path.as_uri(),
+                        "languageId": config.language_id,
+                        "version": next(self._counter),
+                        "text": tab.textwidget.get("1.0", "end - 1 char"),
+                    }
+                },
+            }
+        )
 
     def _handle_lsp_event(self, lsp_event: dict[str, Any]) -> None:
         self.log.debug(f"handling event: {lsp_event}")
@@ -341,39 +352,39 @@ class LangServer:
                 #   - This causes an error because sansio-lsp-client doesn't
                 #     officially support workspace/didChangeConfiguration yet.
                 #   - This doesn't refresh as venv changes.
-                #self._lsp_client._send_request(
+                # self._lsp_client._send_request(
                 #    "workspace/didChangeConfiguration",
                 #    {
                 #        "settings": _substitute_python_venv_recursively(
                 #            self._config.settings, python_venv.get_venv(self._project_root)
                 #        )
                 #    },
-                #)
+                # )
 
             case {"id": self._shutdown_request_id}:
                 self.write({"jsonrpc": "2.0", "method": "exit"})
                 return
 
         # TODO: get nice quitting to work again
-#        if isinstance(lsp_event, lsp.Shutdown):
-#            self.log.debug("langserver sent Shutdown event")
-#            self._lsp_client.exit()
-#            self._get_removed_from_langservers()
-#            return
+        #        if isinstance(lsp_event, lsp.Shutdown):
+        #            self.log.debug("langserver sent Shutdown event")
+        #            self._lsp_client.exit()
+        #            self._get_removed_from_langservers()
+        #            return
 
         # TODO
-#        if isinstance(lsp_event, lsp.LogMessage):
-#            # most langservers seem to use stdio instead of this
-#            loglevel_dict = {
-#                lsp.MessageType.LOG: logging.DEBUG,
-#                lsp.MessageType.INFO: logging.INFO,
-#                lsp.MessageType.WARNING: logging.WARNING,
-#                lsp.MessageType.ERROR: logging.ERROR,
-#            }
-#            self.log.log(
-#                loglevel_dict[lsp_event.type], f"message from langserver: {lsp_event.message}"
-#            )
-#            return
+        #        if isinstance(lsp_event, lsp.LogMessage):
+        #            # most langservers seem to use stdio instead of this
+        #            loglevel_dict = {
+        #                lsp.MessageType.LOG: logging.DEBUG,
+        #                lsp.MessageType.INFO: logging.INFO,
+        #                lsp.MessageType.WARNING: logging.WARNING,
+        #                lsp.MessageType.ERROR: logging.ERROR,
+        #            }
+        #            self.log.log(
+        #                loglevel_dict[lsp_event.type], f"message from langserver: {lsp_event.message}"
+        #            )
+        #            return
 
         # rest of these need the langserver to be active
         if not self.is_active():
@@ -385,11 +396,13 @@ class LangServer:
                 matching_tabs = [
                     tab
                     for tab in self.tabs_opened
-                    if tab.path is not None and tab.path.as_uri() == params['uri']
+                    if tab.path is not None and tab.path.as_uri() == params["uri"]
                 ]
                 if not matching_tabs:
                     # Some langservers send diagnostics to closed tabs
-                    self.log.debug(f"textDocument/publishDiagnostics sent to closed tab: {lsp_event}")
+                    self.log.debug(
+                        f"textDocument/publishDiagnostics sent to closed tab: {lsp_event}"
+                    )
                     return
                 [tab] = matching_tabs
 
@@ -399,19 +412,23 @@ class LangServer:
                         id="diagnostics",
                         underline_list=[
                             underlines.Underline(
-                                start=_position_lsp2tk(diagnostic['range']['start']),
-                                end=_position_lsp2tk(diagnostic['range']['end']),
+                                start=_position_lsp2tk(diagnostic["range"]["start"]),
+                                end=_position_lsp2tk(diagnostic["range"]["end"]),
                                 # TODO: fancier tooltips? there's at least code, codeDescription, source
-                                tooltip_text=((diagnostic['source'] + ': ' if 'source' in diagnostic else '') + diagnostic['message']),
+                                tooltip_text=(
+                                    (diagnostic["source"] + ": " if "source" in diagnostic else "")
+                                    + diagnostic["message"]
+                                ),
                                 color=(
                                     "red"
                                     # TODO: there are plenty of other severities than ERROR and WARNING
-                                    if diagnostic.get("severity", DiagnosticSeverity.Error) == DiagnosticSeverity.Error
+                                    if diagnostic.get("severity", DiagnosticSeverity.Error)
+                                    == DiagnosticSeverity.Error
                                     else "orange"
                                 ),
                             )
                             for diagnostic in sorted(
-                                params['diagnostics'],
+                                params["diagnostics"],
                                 # error red underlines should be shown over orange warning underlines
                                 key=(lambda diagn: diagn.get("severity", DiagnosticSeverity.Error)),
                                 reverse=True,
@@ -423,93 +440,93 @@ class LangServer:
             case _:
                 raise NotImplementedError(json.dumps(lsp_event, indent=2))
 
-#        if isinstance(lsp_event, lsp.Initialized):
-#            self.log.info(
-#                "langserver initialized, capabilities:\n" + pprint.pformat(lsp_event.capabilities)
-#            )
-#
-#            for tab in self.tabs_opened:
-#                self._send_tab_opened_message(tab)
-#
-#            return
-#
-#        if isinstance(lsp_event, lsp.Completion):
-#            tab, req = self._autocompletion_requests.pop(lsp_event.message_id)
-#            if tab not in self.tabs_opened:
-#                # I wouldn't be surprised if some langserver sent completions to closed tabs
-#                self.log.debug(f"Completion sent to closed tab: {lsp_event}")
-#                return
-#
-#            # this is "open to interpretation", as the lsp spec says
-#            # TODO: use textEdit when available (need to find langserver that
-#            #       gives completions with textEdit for that to work)
-#            before_cursor = tab.textwidget.get(f"{req.cursor_pos} linestart", req.cursor_pos)
-#            match = re.fullmatch(r".*?(\w*)", before_cursor)
-#            assert match is not None
-#            prefix_len = len(match.group(1))
-#
-#            assert lsp_event.completion_list is not None
-#            tab.event_generate(
-#                "<<AutoCompletionResponse>>",
-#                data=autocomplete.Response(
-#                    id=req.id,
-#                    completions=[
-#                        autocomplete.Completion(
-#                            display_text=item.label,
-#                            replace_start=tab.textwidget.index(
-#                                f"{req.cursor_pos} - {prefix_len} chars"
-#                            ),
-#                            replace_end=req.cursor_pos,
-#                            replace_text=item.insertText or item.label,
-#                            # TODO: is slicing necessary here?
-#                            filter_text=(item.filterText or item.insertText or item.label)[
-#                                prefix_len:
-#                            ],
-#                            documentation=get_completion_item_doc(item),
-#                        )
-#                        for item in sorted(
-#                            lsp_event.completion_list.items,
-#                            key=(lambda item: item.sortText or item.label),
-#                        )
-#                    ],
-#                ),
-#            )
-#            return
-#
-#        if isinstance(lsp_event, lsp.Definition):
-#            assert lsp_event.message_id is not None  # TODO: fix in sansio-lsp-client
-#            requesting_tab = self._jump2def_requests.pop(lsp_event.message_id)
-#
-#            if requesting_tab in get_tab_manager().tabs():
-#                requesting_tab.event_generate(
-#                    "<<JumpToDefinitionResponse>>",
-#                    data=jump_to_definition.Response(
-#                        [
-#                            jump_to_definition.LocationRange(
-#                                file_path=str(path),
-#                                start=_position_lsp2tk(range.start),
-#                                end=_position_lsp2tk(range.end),
-#                            )
-#                            for path, range in _get_jump_paths_and_ranges(lsp_event.result)
-#                        ]
-#                    ),
-#                )
-#            else:
-#                self.log.debug("not jumping to definition, tab was closed")
-#            return
-#
-#        if isinstance(lsp_event, lsp.Hover):
-#            assert lsp_event.message_id is not None  # TODO: fix in sansio-lsp-client
-#            requesting_tab, location = self._hover_requests.pop(lsp_event.message_id)
-#
-#            if requesting_tab in get_tab_manager().tabs():
-#                requesting_tab.textwidget.event_generate(
-#                    "<<HoverResponse>>",
-#                    data=hover.Response(location, _get_hover_string(lsp_event.contents)),
-#                )
-#            else:
-#                self.log.debug("not showing hover, tab was closed")
-#            return
+    #        if isinstance(lsp_event, lsp.Initialized):
+    #            self.log.info(
+    #                "langserver initialized, capabilities:\n" + pprint.pformat(lsp_event.capabilities)
+    #            )
+    #
+    #            for tab in self.tabs_opened:
+    #                self._send_tab_opened_message(tab)
+    #
+    #            return
+    #
+    #        if isinstance(lsp_event, lsp.Completion):
+    #            tab, req = self._autocompletion_requests.pop(lsp_event.message_id)
+    #            if tab not in self.tabs_opened:
+    #                # I wouldn't be surprised if some langserver sent completions to closed tabs
+    #                self.log.debug(f"Completion sent to closed tab: {lsp_event}")
+    #                return
+    #
+    #            # this is "open to interpretation", as the lsp spec says
+    #            # TODO: use textEdit when available (need to find langserver that
+    #            #       gives completions with textEdit for that to work)
+    #            before_cursor = tab.textwidget.get(f"{req.cursor_pos} linestart", req.cursor_pos)
+    #            match = re.fullmatch(r".*?(\w*)", before_cursor)
+    #            assert match is not None
+    #            prefix_len = len(match.group(1))
+    #
+    #            assert lsp_event.completion_list is not None
+    #            tab.event_generate(
+    #                "<<AutoCompletionResponse>>",
+    #                data=autocomplete.Response(
+    #                    id=req.id,
+    #                    completions=[
+    #                        autocomplete.Completion(
+    #                            display_text=item.label,
+    #                            replace_start=tab.textwidget.index(
+    #                                f"{req.cursor_pos} - {prefix_len} chars"
+    #                            ),
+    #                            replace_end=req.cursor_pos,
+    #                            replace_text=item.insertText or item.label,
+    #                            # TODO: is slicing necessary here?
+    #                            filter_text=(item.filterText or item.insertText or item.label)[
+    #                                prefix_len:
+    #                            ],
+    #                            documentation=get_completion_item_doc(item),
+    #                        )
+    #                        for item in sorted(
+    #                            lsp_event.completion_list.items,
+    #                            key=(lambda item: item.sortText or item.label),
+    #                        )
+    #                    ],
+    #                ),
+    #            )
+    #            return
+    #
+    #        if isinstance(lsp_event, lsp.Definition):
+    #            assert lsp_event.message_id is not None  # TODO: fix in sansio-lsp-client
+    #            requesting_tab = self._jump2def_requests.pop(lsp_event.message_id)
+    #
+    #            if requesting_tab in get_tab_manager().tabs():
+    #                requesting_tab.event_generate(
+    #                    "<<JumpToDefinitionResponse>>",
+    #                    data=jump_to_definition.Response(
+    #                        [
+    #                            jump_to_definition.LocationRange(
+    #                                file_path=str(path),
+    #                                start=_position_lsp2tk(range.start),
+    #                                end=_position_lsp2tk(range.end),
+    #                            )
+    #                            for path, range in _get_jump_paths_and_ranges(lsp_event.result)
+    #                        ]
+    #                    ),
+    #                )
+    #            else:
+    #                self.log.debug("not jumping to definition, tab was closed")
+    #            return
+    #
+    #        if isinstance(lsp_event, lsp.Hover):
+    #            assert lsp_event.message_id is not None  # TODO: fix in sansio-lsp-client
+    #            requesting_tab, location = self._hover_requests.pop(lsp_event.message_id)
+    #
+    #            if requesting_tab in get_tab_manager().tabs():
+    #                requesting_tab.textwidget.event_generate(
+    #                    "<<HoverResponse>>",
+    #                    data=hover.Response(location, _get_hover_string(lsp_event.contents)),
+    #                )
+    #            else:
+    #                self.log.debug("not showing hover, tab was closed")
+    #            return
 
     def open_tab(self, tab: tabs.FileTab) -> None:
         assert tab not in self.tabs_opened
@@ -532,22 +549,23 @@ class LangServer:
             return
 
         # TODO: make this work again
-#        assert tab.path is not None
-#        request = event.data_class(autocomplete.Request)
-#        lsp_id = self._lsp_client.completion(
-#            text_document_position=lsp.TextDocumentPosition(
-#                textDocument=lsp.TextDocumentIdentifier(uri=tab.path.as_uri()),
-#                position=_position_tk2lsp(request.cursor_pos),
-#            ),
-#            context=lsp.CompletionContext(
-#                # FIXME: this isn't always the case, porcupine can also trigger
-#                #        it automagically
-#                triggerKind=lsp.CompletionTriggerKind.INVOKED
-#            ),
-#        )
-#
-#        assert lsp_id not in self._autocompletion_requests
-#        self._autocompletion_requests[lsp_id] = (tab, request)
+
+    #        assert tab.path is not None
+    #        request = event.data_class(autocomplete.Request)
+    #        lsp_id = self._lsp_client.completion(
+    #            text_document_position=lsp.TextDocumentPosition(
+    #                textDocument=lsp.TextDocumentIdentifier(uri=tab.path.as_uri()),
+    #                position=_position_tk2lsp(request.cursor_pos),
+    #            ),
+    #            context=lsp.CompletionContext(
+    #                # FIXME: this isn't always the case, porcupine can also trigger
+    #                #        it automagically
+    #                triggerKind=lsp.CompletionTriggerKind.INVOKED
+    #            ),
+    #        )
+    #
+    #        assert lsp_id not in self._autocompletion_requests
+    #        self._autocompletion_requests[lsp_id] = (tab, request)
 
     def request_jump_to_definition(self, tab: tabs.FileTab) -> None:
         self.log.info(f"Jump to definition requested: {tab.path}")
@@ -556,28 +574,29 @@ class LangServer:
             return
 
         # TODO: make this work again
-#        if tab.path is not None and self._lsp_client.state == lsp.ClientState.NORMAL:
-#            request_id = self._lsp_client.definition(
-#                lsp.TextDocumentPosition(
-#                    textDocument=lsp.TextDocumentIdentifier(uri=tab.path.as_uri()),
-#                    position=_position_tk2lsp(tab.textwidget.index("insert")),
-#                )
-#            )
-#            self._jump2def_requests[request_id] = tab
+
+    #        if tab.path is not None and self._lsp_client.state == lsp.ClientState.NORMAL:
+    #            request_id = self._lsp_client.definition(
+    #                lsp.TextDocumentPosition(
+    #                    textDocument=lsp.TextDocumentIdentifier(uri=tab.path.as_uri()),
+    #                    position=_position_tk2lsp(tab.textwidget.index("insert")),
+    #                )
+    #            )
+    #            self._jump2def_requests[request_id] = tab
 
     def request_hover(self, tab: tabs.FileTab, location: str) -> None:
         # TODO: make this work again
         if not self.is_active():
             return
 
-#        if tab.path is not None and self._lsp_client.state == lsp.ClientState.NORMAL:
-#            request_id = self._lsp_client.hover(
-#                lsp.TextDocumentPosition(
-#                    textDocument=lsp.TextDocumentIdentifier(uri=tab.path.as_uri()),
-#                    position=_position_tk2lsp(location),
-#                )
-#            )
-#            self._hover_requests[request_id] = (tab, location)
+    #        if tab.path is not None and self._lsp_client.state == lsp.ClientState.NORMAL:
+    #            request_id = self._lsp_client.hover(
+    #                lsp.TextDocumentPosition(
+    #                    textDocument=lsp.TextDocumentIdentifier(uri=tab.path.as_uri()),
+    #                    position=_position_tk2lsp(location),
+    #                )
+    #            )
+    #            self._hover_requests[request_id] = (tab, location)
 
     def send_change_events(self, tab: tabs.FileTab, changes: textutils.Changes) -> None:
         # No need to worry about missing changes. If the langserver hasn't started
@@ -586,26 +605,25 @@ class LangServer:
             return
 
         assert tab.path is not None
-        self.write({
-            "jsonrpc": "2.0",
-            "method": "textDocument/didChange",
-            "params": {
-                "textDocument": {
-                    "uri": tab.path.as_uri(),
-                    "version": next(self._counter),
+        self.write(
+            {
+                "jsonrpc": "2.0",
+                "method": "textDocument/didChange",
+                "params": {
+                    "textDocument": {"uri": tab.path.as_uri(), "version": next(self._counter)},
+                    "contentChanges": [
+                        {
+                            "range": {
+                                "start": _position_tk2lsp(change.start),
+                                "end": _position_tk2lsp(change.old_end),
+                            },
+                            "text": change.new_text,
+                        }
+                        for change in changes.change_list
+                    ],
                 },
-                "contentChanges": [
-                    {
-                        "range": {
-                            "start": _position_tk2lsp(change.start),
-                            "end": _position_tk2lsp(change.old_end),
-                        },
-                        "text": change.new_text,
-                    }
-                    for change in changes.change_list
-                ],
-            },
-        })
+            }
+        )
 
 
 # String in key is the command. Each project can have multiple langservers with
@@ -614,7 +632,7 @@ langservers: dict[tuple[Path, tuple[str, ...]], LangServer] = {}
 
 
 def start_langserver(key: tuple[Path, tuple[str, ...]]) -> LangServer:
-    (project_root, command) = key
+    project_root, command = key
     global_log.info(f"Running command: {command}")
 
     process = subprocess.Popen(
@@ -627,9 +645,7 @@ def start_langserver(key: tuple[Path, tuple[str, ...]]) -> LangServer:
 
     log = logging.LoggerAdapter(global_log, {})
     log.process = lambda msg, kwargs: (f"(PID={process.pid}) {msg}", kwargs)  # type: ignore
-    log.info(
-        f"Langserver process started with command '{command}', project root '{project_root}'"
-    )
+    log.info(f"Langserver process started with command '{command}', project root '{project_root}'")
 
     langserver = LangServer(process, log, project_root)
     langservers[key] = langserver
@@ -646,7 +662,9 @@ def get_or_start_langserver(tab: tabs.FileTab) -> LangServer | None:
     assert isinstance(config, LangServerConfig)
 
     project_root = utils.find_project_root(tab.path)
-    command = tuple(utils.format_command(config.command, {"porcupine_python": utils.python_executable}))
+    command = tuple(
+        utils.format_command(config.command, {"porcupine_python": utils.python_executable})
+    )
     key = (project_root, command)
 
     if key in langservers and langservers[key].is_active():
@@ -732,6 +750,7 @@ def on_new_filetab(tab: tabs.FileTab) -> None:
 
 # And now, some UI to control the madness...
 
+
 class LangserversTab(tabs.Tab):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
@@ -740,7 +759,12 @@ class LangserversTab(tabs.Tab):
         self._vsplit = utils.PanedWindow(self, orient="vertical")
         self._vsplit.pack(fill="both", expand=True)
 
-        self._treeview = ttk.Treeview(self._vsplit, columns=("command", "project", "status"), show="headings", selectmode="browse")
+        self._treeview = ttk.Treeview(
+            self._vsplit,
+            columns=("command", "project", "status"),
+            show="headings",
+            selectmode="browse",
+        )
         self._treeview.bind("<<TreeviewSelect>>", self._select_langserver)
         self._vsplit.add(self._treeview, stretch="always")
 
@@ -770,7 +794,14 @@ class LangserversTab(tabs.Tab):
 
         for item_id, key in list(self._item_id_to_langservers_key.items()):
             if key in langservers:
-                self._treeview.item(item_id, values=(" ".join(map(utils.quote, key[1])), str(key[0]), langservers[key].get_status_string()))
+                self._treeview.item(
+                    item_id,
+                    values=(
+                        " ".join(map(utils.quote, key[1])),
+                        str(key[0]),
+                        langservers[key].get_status_string(),
+                    ),
+                )
             else:
                 self._treeview.delete(item_id)
                 del self._item_id_to_langservers_key[item_id]
@@ -780,7 +811,9 @@ class LangserversTab(tabs.Tab):
         if self._text is not None:
             item_ids = self._treeview.selection()
             if item_ids:
-                new_text = "\n".join(langservers[self._item_id_to_langservers_key[item_ids[0]]].stderr_lines)
+                new_text = "\n".join(
+                    langservers[self._item_id_to_langservers_key[item_ids[0]]].stderr_lines
+                )
             else:
                 new_text = ""
 
@@ -797,19 +830,23 @@ class LangserversTab(tabs.Tab):
             self._vsplit.add(bottom_frame, height=100)
 
             bottom_frame.grid_rowconfigure(4, weight=1)
-            bottom_frame.grid_columnconfigure(1, weight=1)
+            bottom_frame.grid_columnconfigure(0, weight=1)
 
             stderr_frame = ttk.LabelFrame(bottom_frame, text="Langserver's stderr")
             stderr_frame.grid(row=0, column=0, rowspan=5, sticky="nswe")
 
-            #ttk.Label(bottom_frame, text="Langserver's stderr:").grid(row=0, column=0, sticky="w")
+            # ttk.Label(bottom_frame, text="Langserver's stderr:").grid(row=0, column=0, sticky="w")
 
-            self._text = textutils.create_passive_text_widget(stderr_frame, is_focusable=True, height=1, font="TkFixedFont")
+            self._text = textutils.create_passive_text_widget(
+                stderr_frame, is_focusable=True, width=1, height=1, font="TkFixedFont"
+            )
             self._text.pack(fill="both", expand=True, padx=5, pady=5)
             self._text.config(state="normal")
 
             # TODO
-            ttk.Button(bottom_frame, text="Restart", command=self._restart).grid(row=0, column=1)
+            ttk.Button(bottom_frame, text="Restart", command=self._restart).grid(
+                row=0, column=1, padx=5, pady=10
+            )
 
         self._refresh_ui()
 
@@ -832,7 +869,9 @@ class LangserversTab(tabs.Tab):
         try:
             langserver = start_langserver(key)
         except (OSError, subprocess.CalledProcessError) as e:
-            messagebox.showerror("Error", "Langserver failed to start.", detail=f"{type(e).__name__}: {str(e)}")
+            messagebox.showerror(
+                "Error", "Langserver failed to start.", detail=f"{type(e).__name__}: {str(e)}"
+            )
             return None
         else:
             for tab in tabs_opened:
@@ -863,4 +902,6 @@ def setup() -> None:
     get_tab_manager().add_filetab_callback(on_new_filetab)
     _langserver_timer_callback()
 
-    menubar.get_menu("Langservers").add_command(label="Show running langservers", command=show_langservers)
+    menubar.get_menu("Langservers").add_command(
+        label="Show running langservers", command=show_langservers
+    )
