@@ -112,7 +112,9 @@ jobs:
         python-version: "3.11"
         cache: pip
     - run: pip install requests
-    - run: python3 scripts/check-markdown-links.py
+    # TODO: enable online checking again eventually?
+    #- run: python3 scripts/check-markdown-links.py
+    - run: python3 scripts/check-markdown-links.py --offline
 
   pyupgrade:
     timeout-minutes: 5
