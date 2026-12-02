@@ -99,8 +99,13 @@ class NonBlockingIO:
             # writing messages before the process exits, so here it should
             # be still alive
             assert self._process.stdin is not None
-            self._process.stdin.write(chunk)
-            self._process.stdin.flush()
+            try:
+                self._process.stdin.write(chunk)
+                self._process.stdin.flush()
+            except OSError:
+                # There's probably another, better error message elsewhere.
+                # For example, process may have died before reading all input
+                break
 
     def read_stdout(self) -> bytes:
         if sys.platform == "win32":
