@@ -249,7 +249,9 @@ class LangServer:
         # Used for IDs and versions
         self._counter = itertools.count()
 
-        self.tabs_opened: set[tabs.FileTab] = set()
+        # Values are paths of the files as the langserver knows them. Need to
+        # keep track of them to handle renames properly.
+        self.tabs_opened: dict[tabs.FileTab, Path] = {}
 
         self._initialized = False
         self._initialize_request_id = next(self._counter)
@@ -399,9 +401,7 @@ class LangServer:
         match lsp_event:
             case {"method": "textDocument/publishDiagnostics", "params": params}:
                 matching_tabs = [
-                    tab
-                    for tab in self.tabs_opened
-                    if tab.path is not None and tab.path.as_uri() == params["uri"]
+                    tab for tab, path in self.tabs_opened.items() if path.as_uri() == params["uri"]
                 ]
                 if not matching_tabs:
                     # Some langservers send diagnostics to closed tabs
@@ -535,19 +535,28 @@ class LangServer:
 
     def open_tab(self, tab: tabs.FileTab) -> None:
         assert tab not in self.tabs_opened
-        self.tabs_opened.add(tab)
+        assert tab.path is not None
+        self.tabs_opened[tab] = tab.path
         self.log.debug("tab opened")
         if self._initialized:
             self._send_tab_opened_message(tab)
 
     def forget_tab(self, tab: tabs.FileTab, *, may_shutdown: bool = True) -> None:
-        self.tabs_opened.remove(tab)
+        old_path = self.tabs_opened.pop(tab)
         self.log.debug("tab closed")
 
         if may_shutdown and not self.tabs_opened and self._shutdown_request_id is None:
             self.log.info("no more open tabs, shutting down")
             self._shutdown_request_id = next(self._counter)
             self.write({"jsonrpc": "2.0", "id": self._shutdown_request_id, "method": "shutdown"})
+        else:
+            self.write(
+                {
+                    "jsonrpc": "2.0",
+                    "method": "textDocument/didClose",
+                    "params": {"textDocument": {"uri": old_path.as_uri()}},
+                }
+            )
 
     def request_completions(self, tab: tabs.FileTab, event: utils.EventWithData) -> None:
         if not self.is_active():
