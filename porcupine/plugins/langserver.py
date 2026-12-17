@@ -401,9 +401,7 @@ class LangServer:
         match lsp_event:
             case {"method": "textDocument/publishDiagnostics", "params": params}:
                 matching_tabs = [
-                    tab
-                    for tab, path in self.tabs_opened.items()
-                    if path.as_uri() == params["uri"]
+                    tab for tab, path in self.tabs_opened.items() if path.as_uri() == params["uri"]
                 ]
                 if not matching_tabs:
                     # Some langservers send diagnostics to closed tabs
