@@ -3,6 +3,7 @@
 import logging
 import pickle
 from pathlib import Path
+from typing import Any
 
 from porcupine import add_quit_callback, dirs, get_tab_manager, settings
 from porcupine.settings import global_settings
@@ -52,7 +53,7 @@ def setup() -> None:
 
     try:
         with _get_state_file().open("rb") as file:
-            file_contents = pickle.load(file)
+            file_contents: Any = pickle.load(file)
     except FileNotFoundError:
         file_contents = []
 
@@ -60,7 +61,7 @@ def setup() -> None:
         if isinstance(state_dict, tuple):
             log.info(f"state file contains a tab saved by Porcupine 0.93.x or older: {state_dict}")
             tab_type, tab_state = state_dict
-            state_dict = {"tab_type": tab_type, "tab_state": tab_state, "selected": True}
+            state_dict: dict[str, Any] = {"tab_type": tab_type, "tab_state": tab_state, "selected": True}
 
         tab = state_dict["tab_type"].from_state(get_tab_manager(), state_dict["tab_state"])
         if tab is not None:

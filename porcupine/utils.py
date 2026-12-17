@@ -40,6 +40,9 @@ import dacite
 
 import porcupine
 
+if TYPE_CHECKING:
+    import porcupine.settings
+
 log = logging.getLogger(__name__)
 _T = TypeVar("_T")
 

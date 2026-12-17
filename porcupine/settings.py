@@ -730,7 +730,7 @@ def add_combobox(option_name: str, text: str, **combobox_kwargs: Any) -> ttk.Com
     return combo
 
 
-def add_spinbox(option_name: str, text: str, **spinbox_kwargs: Any) -> tkinter.ttk.Spinbox:
+def add_spinbox(option_name: str, text: str, **spinbox_kwargs: Any) -> ttk.Spinbox:
     """Add a :class:`tkinter.ttk.Spinbox` to the setting dialog.
 
     All ``**spinbox_kwargs`` go to :class:`tkinter.ttk.Spinbox`.

@@ -16,7 +16,7 @@ from collections.abc import Callable
 from functools import partial
 from pathlib import Path
 from tkinter import ttk
-from typing import Any
+from typing import Any, cast
 
 import psutil
 
@@ -105,7 +105,9 @@ class Executor:
         self._queue.put(("info", command + "\n"))
 
         try:
-            self._shell_process = subprocess.Popen(
+            # Having to cast here is unfortunate. Basically, type checkers assume that
+            # **kwargs may contain something that make it produce string.
+            self._shell_process = cast('subprocess.Popen[bytes]', subprocess.Popen(
                 command,
                 cwd=self.cwd,
                 stdin=subprocess.PIPE,
@@ -114,7 +116,7 @@ class Executor:
                 shell=True,
                 env=env,
                 **utils.subprocess_kwargs,
-            )
+            ))
         except OSError as e:
             self._queue.put(("error", f"{type(e).__name__}: {e}\n"))
             log.debug("here's full traceback", exc_info=True)
@@ -358,7 +360,7 @@ class NoTerminalRunner:
 
     def handle_enter_press(self, junk_event: object | None = None) -> str:
         if not self._editing_should_be_blocked():
-            assert self.executor is not None  # helps mypy
+            assert self.executor is not None  # helps type checkers
 
             self.textwidget.mark_set("insert", "insert lineend")
             self.textwidget.insert("end - 1 char", "\n")

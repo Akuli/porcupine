@@ -45,14 +45,14 @@ Windows-specific notes:
     It is created into whatever folder you are currently `cd`'d to
     (i.e. the folder that shows up on the command prompt before the `>`).
 
-Porcupine uses `mypy`, which is a tool that type-checks the code without running it.
+Porcupine uses `ty`, which is a tool that type-checks the code without running it.
 For small pull requests, you probably don't need to run it on your computer as GitHub Actions runs it on your pull request anyway.
 You can run it locally like this:
 
-    mypy porcupine
+    ty check
 
 It often points out problems like forgetting to check whether something is `None`.
-If you forget to run `mypy`, it doesn't matter,
+If you forget to run `ty`, it doesn't matter,
 because GitHub Actions will run it before I merge your PR.
 
 Porcupine also uses a few tools (`pycln`, `black`, `isort`) to format code.

@@ -6,14 +6,9 @@ on:
   pull_request:
 
 jobs:
-  mypy:
+  ty:
     timeout-minutes: 5
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        # Mypy running on platform A can check for platform B, so it all runs on linux.
-        # Multiple parallel jobs are needed only to make this faster.
-        mypy-platform: ["linux", "win32", "darwin"]
     steps:
     - uses: actions/checkout@v6
     - uses: actions/setup-python@v6
@@ -23,11 +18,11 @@ jobs:
     - run: pip install wheel
     - run: pip install -r requirements-dev.txt
     - run: |
-        time mypy --platform ${{ matrix.mypy-platform }} --python-version 3.10 porcupine
-        time mypy --platform ${{ matrix.mypy-platform }} --python-version 3.11 porcupine
-        time mypy --platform ${{ matrix.mypy-platform }} --python-version 3.12 porcupine
-        time mypy --platform ${{ matrix.mypy-platform }} --python-version 3.13 porcupine
-        time mypy --platform ${{ matrix.mypy-platform }} --python-version 3.14 porcupine
+        ty check --python-platform all --python-version 3.10
+        ty check --python-platform all --python-version 3.11
+        ty check --python-platform all --python-version 3.12
+        ty check --python-platform all --python-version 3.13
+        ty check --python-platform all --python-version 3.14
 
   pytest-windows:
     timeout-minutes: 10

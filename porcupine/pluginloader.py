@@ -93,7 +93,7 @@ class PluginInfo:
     name: str  # name "foo" means this is porcupine/plugins/foo.py
     came_with_porcupine: bool
     status: Status
-    module: Any | None  # you have to check for None, otherwise mypy won't complain
+    module: Any | None  # this means it can be anything but you have to check for None
 
     # The value of `error` is:
     # - a user-readable one-line message, if `status` is `CIRCULAR_DEPENDENCY_ERROR`
@@ -364,11 +364,7 @@ def setup_while_running(info: PluginInfo) -> None:
     dummy_parser = argparse.ArgumentParser()
     _run_setup_argument_parser_function(info, dummy_parser)
 
-    # Cast is needed to confuse mypy. It thinks that _run_setup_and_set_status()
-    # won't change info.status, but as the function name strongly suggests, it will.
-    #
-    # See also: https://github.com/python/mypy/issues/12598
-    if cast(object, info.status) != Status.LOADING:
+    if info.status != Status.LOADING:
         # loading plugin failed with error
         return
 

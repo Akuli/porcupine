@@ -25,13 +25,11 @@ def get_link_opener(match: re.Match[str]) -> Callable[[], object]:
     path = Path(match.group(1))
     assert path.is_dir(), path
 
-    # early returns don't work https://github.com/python/mypy/issues/10773
     if sys.platform == "win32":
         return lambda: os.startfile(path)
-    elif sys.platform == "darwin":
+    if sys.platform == "darwin":
         return lambda: subprocess.Popen(["open", path])
-    else:
-        return lambda: subprocess.Popen(["xdg-open", path])
+    return lambda: subprocess.Popen(["xdg-open", path])
 
 
 def show_huge_logo(junk: object = None) -> None:
