@@ -553,11 +553,7 @@ class LangServer:
                 {
                     "jsonrpc": "2.0",
                     "method": "textDocument/didClose",
-                    "params": {
-                        "textDocument": {
-                            "uri": tab.path.as_uri()
-                        }
-                    },
+                    "params": {"textDocument": {"uri": tab.path.as_uri()}},
                 }
             )
 
