@@ -44,7 +44,8 @@ class TreeSitterHighlighter(BaseHighlighter):
         super().__init__(textwidget)
         self._language = tree_sitter_language_pack.get_language(language_name)  # type: ignore
 
-        self._parser = tree_sitter.Parser(self._language)
+        # TODO: figure out what's going on with the types here, probably tree_sitter versions mess
+        self._parser = tree_sitter.Parser(self._language)  # type: ignore
         self._tree = self._parser.parse(self._get_file_content_for_tree_sitter())
 
         token_mapping_path = TOKEN_MAPPING_DIR / (language_name + ".yml")
@@ -54,7 +55,8 @@ class TreeSitterHighlighter(BaseHighlighter):
         # Pseudo-optimization: "pre-compile" queries when the highlighter starts.
         # Also makes the highlighter fail noticably if any query contain syntax errors.
         self._queries = {
-            node_type_name: tree_sitter.Query(self._language, _strip_comments(text))
+            # TODO: figure out what's going on with the types here, probably tree_sitter versions mess
+            node_type_name: tree_sitter.Query(self._language, _strip_comments(text))  # type: ignore
             for node_type_name, text in self._config.queries.items()
         }
 
@@ -100,7 +102,8 @@ class TreeSitterHighlighter(BaseHighlighter):
 
         query = self._queries.get(cursor.node.type)
         if query is not None:
-            captures = tree_sitter.QueryCursor(query).captures(cursor.node)
+            # TODO: figure out what's going on with the types here, probably tree_sitter versions mess
+            captures = tree_sitter.QueryCursor(query).captures(cursor.node)  # type: ignore
             # Ignore the query if it doesn't match at all. Queries are usually
             # written to handle some specific situation, and we want a reasonable
             # fallback. For example, in a C function definition "int asdf() {}"

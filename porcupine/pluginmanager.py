@@ -170,11 +170,16 @@ class PluginDialogContent:
         self.treeview.item(info.name, values=(info.name, how_it_got_installed, message))
 
     def _update_plz_restart_label(self) -> None:
-        statuses = (self.treeview.item(name, "values")[-1] for name in self.treeview.get_children())
-        if any(status.endswith("upon restart") for status in statuses):
-            self._plz_restart_label.config(text="Please restart Porcupine to apply the changes.")
-        else:
-            self._plz_restart_label.config(text="")
+        for name in self.treeview.get_children():
+            values = self.treeview.item(name, "values")
+            assert values
+            status = values[-1]
+            if status.endswith("upon restart"):
+                self._plz_restart_label.config(
+                    text="Please restart Porcupine to apply the changes."
+                )
+                return
+        self._plz_restart_label.config(text="")
 
     def _get_selected_infos(self) -> list[pluginloader.PluginInfo]:
         selection = self.treeview.selection()

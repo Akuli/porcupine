@@ -133,10 +133,12 @@ class ProjectColorer:
         self.tree = tree
         self.project_id = project_id
         self.project_path = get_path(project_id)
+        assert self.project_path is not None
         self.queue: set[str] = set()
         self._git_status_future: Future[dict[Path, str]] | None = None
 
     def start_running_git_status(self) -> None:
+        assert self.project_path is not None
         self._git_status_future = git_pool.submit(partial(run_git_status, self.project_path))
 
         # Handle queue contents when it has completed

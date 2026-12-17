@@ -350,7 +350,7 @@ class Tab(ttk.Frame):
 
     # TODO: write types into above docstring
 
-    master: TabManager
+    master: TabManager  # type: ignore
 
     def __init__(self, manager: TabManager) -> None:
         super().__init__(manager)
