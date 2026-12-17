@@ -642,13 +642,16 @@ def start_langserver(key: tuple[Path, tuple[str, ...]]) -> LangServer:
 
     # Having to cast here is unfortunate. Basically, type checkers assume that
     # **kwargs may contain something that make it produce string.
-    process = cast('subprocess.Popen[bytes]', subprocess.Popen(
-        command,
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,  # log messages
-        **utils.subprocess_kwargs,
-    ))
+    process = cast(
+        "subprocess.Popen[bytes]",
+        subprocess.Popen(
+            command,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,  # log messages
+            **utils.subprocess_kwargs,
+        ),
+    )
 
     log = logging.LoggerAdapter(global_log, {})
     log.process = lambda msg, kwargs: (f"(PID={process.pid}) {msg}", kwargs)

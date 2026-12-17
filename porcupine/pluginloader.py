@@ -26,7 +26,7 @@ import random
 import time
 import traceback
 from collections.abc import Callable, Iterator, Sequence
-from typing import Any, TypeVar, cast
+from typing import Any, TypeVar
 
 from porcupine import get_main_window
 from porcupine.plugins import __path__ as plugin_paths

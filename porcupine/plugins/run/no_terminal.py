@@ -107,16 +107,19 @@ class Executor:
         try:
             # Having to cast here is unfortunate. Basically, type checkers assume that
             # **kwargs may contain something that make it produce string.
-            self._shell_process = cast('subprocess.Popen[bytes]', subprocess.Popen(
-                command,
-                cwd=self.cwd,
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                shell=True,
-                env=env,
-                **utils.subprocess_kwargs,
-            ))
+            self._shell_process = cast(
+                "subprocess.Popen[bytes]",
+                subprocess.Popen(
+                    command,
+                    cwd=self.cwd,
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    shell=True,
+                    env=env,
+                    **utils.subprocess_kwargs,
+                ),
+            )
         except OSError as e:
             self._queue.put(("error", f"{type(e).__name__}: {e}\n"))
             log.debug("here's full traceback", exc_info=True)

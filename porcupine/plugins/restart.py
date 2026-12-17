@@ -61,7 +61,11 @@ def setup() -> None:
         if isinstance(state_dict, tuple):
             log.info(f"state file contains a tab saved by Porcupine 0.93.x or older: {state_dict}")
             tab_type, tab_state = state_dict
-            state_dict: dict[str, Any] = {"tab_type": tab_type, "tab_state": tab_state, "selected": True}
+            state_dict: dict[str, Any] = {
+                "tab_type": tab_type,
+                "tab_state": tab_state,
+                "selected": True,
+            }
 
         tab = state_dict["tab_type"].from_state(get_tab_manager(), state_dict["tab_state"])
         if tab is not None:

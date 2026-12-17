@@ -175,7 +175,9 @@ class PluginDialogContent:
             assert values
             status = values[-1]
             if status.endswith("upon restart"):
-                self._plz_restart_label.config(text="Please restart Porcupine to apply the changes.")
+                self._plz_restart_label.config(
+                    text="Please restart Porcupine to apply the changes."
+                )
                 return
         self._plz_restart_label.config(text="")
 

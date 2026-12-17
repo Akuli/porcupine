@@ -5,7 +5,7 @@ import dataclasses
 import re
 import tkinter
 import weakref
-from collections.abc import Callable, Iterator, Generator
+from collections.abc import Callable, Generator, Iterator
 from functools import partial
 from tkinter.font import Font
 from typing import TYPE_CHECKING, Any
