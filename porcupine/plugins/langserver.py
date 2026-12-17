@@ -548,6 +548,18 @@ class LangServer:
             self.log.info("no more open tabs, shutting down")
             self._shutdown_request_id = next(self._counter)
             self.write({"jsonrpc": "2.0", "id": self._shutdown_request_id, "method": "shutdown"})
+        else:
+            self.write(
+                {
+                    "jsonrpc": "2.0",
+                    "method": "textDocument/didClose",
+                    "params": {
+                        "textDocument": {
+                            "uri": tab.path.as_uri()
+                        }
+                    },
+                }
+            )
 
     def request_completions(self, tab: tabs.FileTab, event: utils.EventWithData) -> None:
         if not self.is_active():
