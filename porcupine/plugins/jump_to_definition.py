@@ -48,10 +48,9 @@ def show_location_range(loc_range: LocationRange) -> None:
         get_tab_manager().select(tab)
     else:
         log.info(f"{path} not opened yet, opening now")
-        tab_if_any = get_tab_manager().open_file(path)
-        if tab_if_any is None:
+        tab = get_tab_manager().open_file(path)
+        if tab is None:
             return
-        tab = tab_if_any  # mypy is ass
 
     tab.textwidget.tag_remove("sel", "1.0", "end")
     tab.textwidget.tag_add("sel", loc_range.start, loc_range.end)

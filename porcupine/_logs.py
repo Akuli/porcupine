@@ -59,7 +59,7 @@ def _open_log_file() -> TextIO:
             return (dirs.log_dir / filename).open("x", encoding="utf-8")
         except FileExistsError:
             continue
-    assert False  # makes mypy happy
+    assert False  # type checker doesn't know about infinite iterators
 
 
 def setup(*, all_loggers_verbose: bool = False, verbose_loggers: Sequence[str] = ()) -> None:

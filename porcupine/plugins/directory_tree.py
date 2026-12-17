@@ -207,9 +207,9 @@ class DirectoryTree(ttk.Treeview):
         for part in path.relative_to(project_root_path).parts:
             subpath /= part
             if self.item(file_id, "open"):
-                mypy_sucks = self.get_id_from_path(subpath, project_id)
-                assert mypy_sucks is not None
-                file_id = mypy_sucks
+                file_id = self.get_id_from_path(subpath, project_id)
+                # TODO: I think I've seen this assert fail. Why could that be?
+                assert file_id is not None
             else:
                 # ...or a closed folder that contains the file
                 break

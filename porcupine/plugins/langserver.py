@@ -19,7 +19,7 @@ from collections.abc import Iterator
 from functools import partial
 from pathlib import Path
 from tkinter import messagebox, ttk
-from typing import IO, Any, Optional
+from typing import IO, Any, Optional, cast
 from urllib.request import url2pathname
 
 if sys.platform != "win32":
@@ -648,16 +648,21 @@ def start_langserver(key: tuple[Path, tuple[str, ...]]) -> LangServer:
     project_root, command = key
     global_log.info(f"Running command: {command}")
 
-    process = subprocess.Popen(
-        command,
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,  # log messages
-        **utils.subprocess_kwargs,
+    # Having to cast here is unfortunate. Basically, type checkers assume that
+    # **kwargs may contain something that make it produce string.
+    process = cast(
+        "subprocess.Popen[bytes]",
+        subprocess.Popen(
+            command,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,  # log messages
+            **utils.subprocess_kwargs,
+        ),
     )
 
     log = logging.LoggerAdapter(global_log, {})
-    log.process = lambda msg, kwargs: (f"(PID={process.pid}) {msg}", kwargs)  # type: ignore
+    log.process = lambda msg, kwargs: (f"(PID={process.pid}) {msg}", kwargs)
     log.info(f"Langserver process started with command '{command}', project root '{project_root}'")
 
     langserver = LangServer(process, log, project_root)
@@ -753,7 +758,7 @@ def on_new_filetab(tab: tabs.FileTab) -> None:
     utils.bind_with_data(tab.textwidget, "<<ContentChanged>>", content_changed, add=True)
     utils.bind_with_data(tab.textwidget, "<<JumpToDefinitionRequest>>", request_jump2def, add=True)
     utils.bind_with_data(tab.textwidget, "<<HoverRequest>>", request_hover, add=True)
-    utils.bind_with_data(tab, "<<AutoCompletionRequest>>", request_completions, add=True)
+    # utils.bind_with_data(tab, "<<AutoCompletionRequest>>", request_completions, add=True)
     tab.bind("<Destroy>", on_destroy, add=True)
 
     tab.bind("<<TabSettingChanged:langserver>>", partial(switch_langservers, tab, False), add=True)

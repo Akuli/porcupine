@@ -5,7 +5,7 @@ import dataclasses
 import re
 import tkinter
 import weakref
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator, Iterator
 from functools import partial
 from tkinter.font import Font
 from typing import TYPE_CHECKING, Any
@@ -471,7 +471,7 @@ def add_change_blocker(widget: tkinter.Text, callback: Callable[[], bool]) -> No
 
 
 @contextlib.contextmanager
-def change_batch(widget: tkinter.Text) -> Iterator[None]:
+def change_batch(widget: tkinter.Text) -> Generator[None]:
     """A context manager to optimize doing many changes to a text widget.
 
     When :func:`track_changes` has been called, every change to a text widget
