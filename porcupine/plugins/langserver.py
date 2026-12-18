@@ -141,9 +141,7 @@ class NonBlockingIO:
             return bytes(buf)
         else:
             assert self._process.stderr is not None
-            x = self._process.stderr.read(CHUNK_SIZE) or b""
-            x and print(x)
-            return x
+            return self._process.stderr.read(CHUNK_SIZE) or b""
 
     def read_messages(self) -> list[dict[str, Any]]:
         result = []
