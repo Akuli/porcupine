@@ -18,7 +18,7 @@ import tkinter
 from collections.abc import Iterator
 from functools import partial
 from pathlib import Path
-from tkinter import messagebox, ttk
+from tkinter import ttk
 from typing import IO, Any, Optional, cast
 from urllib.request import url2pathname
 
@@ -87,6 +87,9 @@ class NonBlockingIO:
                 new_flags = old_flags | os.O_NONBLOCK
                 fcntl.fcntl(fileno, fcntl.F_SETFL, new_flags)
 
+        self._stdout_buffer = b""
+        self._stderr_buffer = b""
+
     def _write_queue_to_stdin(self) -> None:
         while self._process.poll() is None:
             # Why timeout: if process dies and no more to write, stop soon
@@ -107,7 +110,13 @@ class NonBlockingIO:
                 # For example, process may have died before reading all input
                 break
 
-    def read_stdout(self) -> bytes:
+    def write_message(self, body_json: dict[str, Any]) -> None:
+        body_bytes = json.dumps(body_json).encode("utf-8")
+        self.stdin_queue.put(
+            f"Content-Length: {len(body_bytes)}\r\n\r\n".encode("ascii") + body_bytes
+        )
+
+    def _read_stdout(self) -> bytes:
         if sys.platform == "win32":
             buf = bytearray()
             while True:
@@ -120,7 +129,7 @@ class NonBlockingIO:
             assert self._process.stdout is not None
             return self._process.stdout.read(CHUNK_SIZE) or b""
 
-    def read_stderr(self) -> bytes:
+    def _read_stderr(self) -> bytes:
         if sys.platform == "win32":
             buf = bytearray()
             while True:
@@ -132,6 +141,35 @@ class NonBlockingIO:
         else:
             assert self._process.stderr is not None
             return self._process.stderr.read(CHUNK_SIZE) or b""
+
+    def read_messages(self) -> list[dict[str, Any]]:
+        result = []
+
+        self._stdout_buffer += self._read_stdout()
+        while b"\r\n\r\n" in self._stdout_buffer:
+            headers, the_rest = self._stdout_buffer.split(b"\r\n\r\n", maxsplit=1)
+            [content_length] = map(
+                int,
+                re.findall(r"Content-Length: (\d+)", headers.decode("ascii"), flags=re.IGNORECASE),
+            )
+            if len(the_rest) < content_length:
+                # We haven't received enough yet.
+                break
+            body = the_rest[:content_length]
+            self._stdout_buffer = the_rest[content_length:]
+
+            result.append(json.loads(body.decode("utf-8")))
+
+        return result
+
+    def read_stderr_lines(self) -> list[str]:
+        self._stderr_buffer += self._read_stderr()
+
+        # Decode entire lines, so that we don't split in the middle of a UTF-8
+        # character. That would produce two (or more?) invalid characters
+        # instead of one correct character.
+        *whole_lines, self._stderr_buffer = self._stderr_buffer.split(b"\n")
+        return [line.rstrip(b"\r").decode("utf-8", errors="replace") for line in whole_lines]
 
 
 def _position_tk2lsp(tk_position: str | list[int]) -> dict[str, int]:
@@ -221,23 +259,21 @@ class DiagnosticSeverity(enum.IntEnum):
     Hint = 4
 
 
+# The spec allows using any IDs, but let's always use the same IDs for simplicity
+class SpecialRequestID(enum.IntEnum):
+    INITIALIZE = 1
+    SHUTDOWN = 2
+
+
 class LangServer:
-    def __init__(
-        self,
-        process: subprocess.Popen[bytes],
-        log: logging.LoggerAdapter[logging.Logger],
-        project_root: Path,
-    ) -> None:
-        self.process = process
-        self.log = log
-        self._project_root = project_root
+    def __init__(self, project_root: Path, command: tuple[str, ...]) -> None:
+        self.project_root = project_root
+        self.command = command
+        self.status = "Not started yet"
 
-        self._io = NonBlockingIO(process)
-        self._stdout_buffer = b""
-        self._stderr_buffer = b""
+        self._process = None
+        self._io = None
         self.stderr_lines: collections.deque[str] = collections.deque(maxlen=100)
-
-        # self._lsp_client = lsp.Client(trace="verbose", root_uri=)
 
         # TODO: get autocomplete to work again
         # self._autocompletion_requests: dict[lsp.Id, tuple[tabs.FileTab, autocomplete.Request]] = {}
@@ -247,26 +283,56 @@ class LangServer:
         # self._hover_requests: dict[lsp.Id, tuple[tabs.FileTab, str]] = {}
 
         # Used for IDs and versions
-        self._counter = itertools.count()
+        self._counter = itertools.count(max(SpecialRequestID) + 1)
 
         # Values are paths of the files as the langserver knows them. Need to
         # keep track of them to handle renames properly.
         self.tabs_opened: dict[tabs.FileTab, Path] = {}
 
-        self._initialized = False
-        self._initialize_request_id = next(self._counter)
-        self._shutdown_request_id: int | None = None
+    @property
+    def pid(self) -> int | None:
+        return self._process.pid if self._process else None
 
-        self.write(
+    def restart(self) -> None:
+        if self._process is not None:
+            self._process.kill()
+            self._process = None
+        self._io = None
+        self.stderr_lines.clear()
+        self._initialized = False
+
+        try:
+            self._process = cast(
+                "subprocess.Popen[bytes]",
+                subprocess.Popen(
+                    self.command,
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,  # log messages
+                    **utils.subprocess_kwargs,
+                ),
+            )
+        except (OSError, subprocess.CalledProcessError) as e:
+            self.status = "Failed to start"
+            self.stderr_lines.append(f"{type(e).__name__}: {e}")
+            return
+
+        self._io = NonBlockingIO(self._process)
+
+        # Stringly typed! Make sure to search for the values if you change them.
+        # Not an enum because it can be e.g. "Exited with 2" or "Killed by signal 9"
+        self.status = "Initializing"
+
+        self._io.write_message(
             {
                 "jsonrpc": "2.0",
-                "id": self._initialize_request_id,
+                "id": SpecialRequestID.INITIALIZE,
                 "method": "initialize",
                 "params": {
                     "processId": os.getpid(),
                     "clientInfo": {"name": "Porcupine", "version": porcupine_version},
                     # TODO: this is somewhat deprecated, workspaceFolders might be better
-                    "rootUri": project_root.as_uri(),
+                    "rootUri": self.project_root.as_uri(),
                     # TODO: User provided initialization options. initializationOptions?: LSPAny;
                     "capabilities": {
                         # Empty for now, because we don't support any of these optional things yet.
@@ -275,82 +341,58 @@ class LangServer:
             }
         )
 
-    def write(self, body_json: dict[str, Any]) -> None:
-        body = json.dumps(body_json)
-        self.log.debug(f"writing to stdin: {body}")
-        body_bytes = body.encode("utf-8")
-        self._io.stdin_queue.put(
-            f"Content-Length: {len(body_bytes)}\r\n\r\n".encode("ascii") + body_bytes
-        )
-
-    def is_active(self) -> bool:
-        return (
-            self._initialized and self._shutdown_request_id is None and self.process.poll() is None
-        )
-
-    def get_status_string(self) -> str:
-        exit_code = self.process.poll()
-        if exit_code is None:
-            return "Running" if self._initialized else "Initializing"
-        if exit_code < 0:
-            return f"Killed by signal {-exit_code}"
-        return f"Exited with {exit_code}"
-
     # returns whether this should be ran again
     def receive_data_and_handle_it(self) -> None:
-        self._stdout_buffer += self._io.read_stdout()
-        while b"\r\n\r\n" in self._stdout_buffer:
-            headers, the_rest = self._stdout_buffer.split(b"\r\n\r\n", maxsplit=1)
-            [content_length] = map(
-                int,
-                re.findall(r"Content-Length: (\d+)", headers.decode("ascii"), flags=re.IGNORECASE),
-            )
-            if len(the_rest) < content_length:
-                # We haven't received enough yet.
-                break
-            body = the_rest[:content_length]
-            self._stdout_buffer = the_rest[content_length:]
+        if self._process is not None:
+            exit_code = self._process.poll()
+            if exit_code is not None:
+                # it died
+                if exit_code < 0:
+                    self.status = f"Killed by signal {-exit_code}"
+                else:
+                    self.status = f"Exited with {exit_code}"
+                self._process = None
 
-            try:
-                self._handle_lsp_event(json.loads(body.decode("utf-8")))
-            except Exception as e:
-                self.log.exception("error while handling langserver event")
+        # Read output even after the process quits, so that we get all of it
+        if self._io is not None:
+            for json_message in self._io.read_messages():
+                try:
+                    self._handle_lsp_event(json_message)
+                except Exception as e:
+                    global_log.exception("error while handling langserver event")
 
-        self._stderr_buffer += self._io.read_stderr()
-        *whole_lines, self._stderr_buffer = self._stderr_buffer.split(b"\n")
-        for line in whole_lines:
-            self.stderr_lines.append(line.rstrip(b"\r").decode("utf-8", errors="replace"))
+            self.stderr_lines.extend(self._io.read_stderr_lines())
 
     def _send_tab_opened_message(self, tab: tabs.FileTab) -> None:
         config = tab.settings.get("langserver", Optional[LangServerConfig])
         assert tab.path is not None
 
-        self.write(
-            {
-                "jsonrpc": "2.0",
-                "method": "textDocument/didOpen",
-                "params": {
-                    "textDocument": {
-                        "uri": tab.path.as_uri(),
-                        "languageId": config.language_id,
-                        "version": next(self._counter),
-                        "text": tab.textwidget.get("1.0", "end - 1 char"),
-                    }
-                },
-            }
-        )
+        if self._io is not None:
+            self._io.write_message(
+                {
+                    "jsonrpc": "2.0",
+                    "method": "textDocument/didOpen",
+                    "params": {
+                        "textDocument": {
+                            "uri": tab.path.as_uri(),
+                            "languageId": config.language_id,
+                            "version": next(self._counter),
+                            "text": tab.textwidget.get("1.0", "end - 1 char"),
+                        }
+                    },
+                }
+            )
 
     def _handle_lsp_event(self, lsp_event: dict[str, Any]) -> None:
-        self.log.debug(f"handling event: {lsp_event}")
-
         assert lsp_event["jsonrpc"] == "2.0"
+        assert self._io is not None
 
         match lsp_event:
-            case {"id": self._initialize_request_id, "result": result}:
+            case {"id": SpecialRequestID.INITIALIZE, "result": result}:
                 # TODO: do something with server capabilities
-                self.log.info(f"result of initialize request: {result}")
-                self.write({"jsonrpc": "2.0", "method": "initialized", "params": {}})
+                self._io.write_message({"jsonrpc": "2.0", "method": "initialized", "params": {}})
                 self._initialized = True
+                self.status = "Running"
                 for tab in self.tabs_opened:
                     self._send_tab_opened_message(tab)
                 return
@@ -368,8 +410,9 @@ class LangServer:
                 #    },
                 # )
 
-            case {"id": self._shutdown_request_id}:
-                self.write({"jsonrpc": "2.0", "method": "exit"})
+            case {"id": SpecialRequestID.SHUTDOWN}:
+                self._io.write_message({"jsonrpc": "2.0", "method": "exit"})
+                self.status = "Exiting"
                 return
 
         # TODO: get nice quitting to work again
@@ -394,8 +437,7 @@ class LangServer:
         #            return
 
         # rest of these need the langserver to be active
-        if not self.is_active():
-            self.log.warning(f"ignoring event because langserver is not active: {lsp_event}")
+        if self.status != "Running":
             return
 
         match lsp_event:
@@ -404,10 +446,10 @@ class LangServer:
                     tab for tab, path in self.tabs_opened.items() if path.as_uri() == params["uri"]
                 ]
                 if not matching_tabs:
-                    # Some langservers send diagnostics to closed tabs
-                    self.log.debug(
-                        f"textDocument/publishDiagnostics sent to closed tab: {lsp_event}"
-                    )
+                    # This could happen, for example, if:
+                    #   1. langserver sends publishDiagnostics
+                    #   2. user closes tab
+                    #   3. porcupine receives publishDiagnostics
                     return
                 [tab] = matching_tabs
 
@@ -537,32 +579,29 @@ class LangServer:
         assert tab not in self.tabs_opened
         assert tab.path is not None
         self.tabs_opened[tab] = tab.path
-        self.log.debug("tab opened")
         if self._initialized:
             self._send_tab_opened_message(tab)
 
     def forget_tab(self, tab: tabs.FileTab, *, may_shutdown: bool = True) -> None:
         old_path = self.tabs_opened.pop(tab)
-        self.log.debug("tab closed")
 
-        if may_shutdown and not self.tabs_opened and self._shutdown_request_id is None:
-            self.log.info("no more open tabs, shutting down")
-            self._shutdown_request_id = next(self._counter)
-            self.write({"jsonrpc": "2.0", "id": self._shutdown_request_id, "method": "shutdown"})
-        else:
-            self.write(
-                {
-                    "jsonrpc": "2.0",
-                    "method": "textDocument/didClose",
-                    "params": {"textDocument": {"uri": old_path.as_uri()}},
-                }
-            )
+        if self._io is not None:
+            if may_shutdown and not self.tabs_opened:
+                self.status = "Shutting down"
+                self._io.write_message(
+                    {"jsonrpc": "2.0", "id": SpecialRequestID.SHUTDOWN, "method": "shutdown"}
+                )
+            else:
+                self._io.write_message(
+                    {
+                        "jsonrpc": "2.0",
+                        "method": "textDocument/didClose",
+                        "params": {"textDocument": {"uri": old_path.as_uri()}},
+                    }
+                )
 
     def request_completions(self, tab: tabs.FileTab, event: utils.EventWithData) -> None:
-        if not self.is_active():
-            return
-
-        # TODO: make this work again
+        pass  # TODO: make this work again
 
     #        assert tab.path is not None
     #        request = event.data_class(autocomplete.Request)
@@ -582,12 +621,7 @@ class LangServer:
     #        self._autocompletion_requests[lsp_id] = (tab, request)
 
     def request_jump_to_definition(self, tab: tabs.FileTab) -> None:
-        self.log.info(f"Jump to definition requested: {tab.path}")
-
-        if not self.is_active():
-            return
-
-        # TODO: make this work again
+        pass  # TODO: make this work again
 
     #        if tab.path is not None and self._lsp_client.state == lsp.ClientState.NORMAL:
     #            request_id = self._lsp_client.definition(
@@ -599,9 +633,7 @@ class LangServer:
     #            self._jump2def_requests[request_id] = tab
 
     def request_hover(self, tab: tabs.FileTab, location: str) -> None:
-        # TODO: make this work again
-        if not self.is_active():
-            return
+        pass  # TODO: make this work again
 
     #        if tab.path is not None and self._lsp_client.state == lsp.ClientState.NORMAL:
     #            request_id = self._lsp_client.hover(
@@ -615,60 +647,33 @@ class LangServer:
     def send_change_events(self, tab: tabs.FileTab, changes: textutils.Changes) -> None:
         # No need to worry about missing changes. If the langserver hasn't started
         # yet, it will receive the actual content of the file once it starts.
-        if not self.is_active():
-            return
-
         assert tab.path is not None
-        self.write(
-            {
-                "jsonrpc": "2.0",
-                "method": "textDocument/didChange",
-                "params": {
-                    "textDocument": {"uri": tab.path.as_uri(), "version": next(self._counter)},
-                    "contentChanges": [
-                        {
-                            "range": {
-                                "start": _position_tk2lsp(change.start),
-                                "end": _position_tk2lsp(change.old_end),
-                            },
-                            "text": change.new_text,
-                        }
-                        for change in changes.change_list
-                    ],
-                },
-            }
-        )
+        if self._io is not None and tab in self.tabs_opened:
+            self._io.write_message(
+                {
+                    "jsonrpc": "2.0",
+                    "method": "textDocument/didChange",
+                    "params": {
+                        "textDocument": {
+                            "uri": self.tabs_opened[tab].as_uri(),
+                            "version": next(self._counter),
+                        },
+                        "contentChanges": [
+                            {
+                                "range": {
+                                    "start": _position_tk2lsp(change.start),
+                                    "end": _position_tk2lsp(change.old_end),
+                                },
+                                "text": change.new_text,
+                            }
+                            for change in changes.change_list
+                        ],
+                    },
+                }
+            )
 
 
-# String in key is the command. Each project can have multiple langservers with
-# different commands, e.g. if the project has both Python files and JavaScript files.
-langservers: dict[tuple[Path, tuple[str, ...]], LangServer] = {}
-
-
-def start_langserver(key: tuple[Path, tuple[str, ...]]) -> LangServer:
-    project_root, command = key
-    global_log.info(f"Running command: {command}")
-
-    # Having to cast here is unfortunate. Basically, type checkers assume that
-    # **kwargs may contain something that make it produce string.
-    process = cast(
-        "subprocess.Popen[bytes]",
-        subprocess.Popen(
-            command,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,  # log messages
-            **utils.subprocess_kwargs,
-        ),
-    )
-
-    log = logging.LoggerAdapter(global_log, {})
-    log.process = lambda msg, kwargs: (f"(PID={process.pid}) {msg}", kwargs)
-    log.info(f"Langserver process started with command '{command}', project root '{project_root}'")
-
-    langserver = LangServer(process, log, project_root)
-    langservers[key] = langserver
-    return langserver
+langservers: list[LangServer] = []
 
 
 def get_or_start_langserver(tab: tabs.FileTab) -> LangServer | None:
@@ -684,29 +689,32 @@ def get_or_start_langserver(tab: tabs.FileTab) -> LangServer | None:
     command = tuple(
         utils.format_command(config.command, {"porcupine_python": utils.python_executable})
     )
-    key = (project_root, command)
 
-    if key in langservers and langservers[key].is_active():
-        return langservers[key]
+    for langserver in langservers:
+        if langserver.project_root == project_root and langserver.command == command:
+            # Refactoring note: It's tempting to keep around langservers that
+            # exited due to some error, but then keeping track of open tabs
+            # gets more complicated. You would need to find tabs that used to
+            # be opened in other langservers with the same project root and
+            # command, avoiding closed/destroyed tabs.
+            if langserver.status != "Initializing" and langserver.status != "Running":
+                langserver.restart()
+            return langserver
 
-    try:
-        return start_langserver(key)
-    except (OSError, subprocess.CalledProcessError):
-        global_log.exception(f"failed to start langserver with command {command!r}")
-        return None
+    langserver = LangServer(project_root, command)
+    langserver.restart()
+    langservers.append(langserver)
+    return langserver
 
 
 # Switch the tab to another langserver, starting one if needed
 def switch_langservers(
     tab: tabs.FileTab, called_because_path_changed: bool, junk: object = None
 ) -> None:
-    old = next(
-        (langserver for langserver in langservers.values() if tab in langserver.tabs_opened), None
-    )
+    old = next((langserver for langserver in langservers if tab in langserver.tabs_opened), None)
     new = get_or_start_langserver(tab)
 
     if old is not None and new is not None and old is new and called_because_path_changed:
-        old.log.info("Path changed, closing and reopening the tab")
         old.forget_tab(tab, may_shutdown=False)
         new.open_tab(tab)
 
@@ -727,32 +735,32 @@ def on_new_filetab(tab: tabs.FileTab) -> None:
 
     # TODO: some better way to pass events to the correct langsever?
     def request_completions(event: utils.EventWithData) -> str | None:
-        for langserver in langservers.values():
+        for langserver in langservers:
             if tab in langserver.tabs_opened:
                 langserver.request_completions(tab, event)
                 return "break"
         return None
 
     def content_changed(event: utils.EventWithData) -> None:
-        for langserver in langservers.values():
+        for langserver in langservers:
             if tab in langserver.tabs_opened:
                 langserver.send_change_events(tab, event.data_class(textutils.Changes))
 
     def request_jump2def(event: object) -> str:
-        for langserver in langservers.values():
+        for langserver in langservers:
             if tab in langserver.tabs_opened:
                 langserver.request_jump_to_definition(tab)
         return "break"  # Do not insert newline
 
     def request_hover(event: utils.EventWithData) -> str | None:
-        for langserver in langservers.values():
+        for langserver in langservers:
             if tab in langserver.tabs_opened:
                 langserver.request_hover(tab, location=event.data_string)
                 return "break"
         return None
 
     def on_destroy(event: object) -> None:
-        for langserver in langservers.values():
+        for langserver in langservers:
             if tab in langserver.tabs_opened:
                 langserver.forget_tab(tab)
 
@@ -780,23 +788,23 @@ class LangserversTab(tabs.Tab):
 
         self._treeview = ttk.Treeview(
             self._vsplit,
-            columns=("command", "project", "status"),
+            columns=("command", "pid", "project", "status"),
             show="headings",
             selectmode="browse",
         )
         self._treeview.bind("<<TreeviewSelect>>", self._select_langserver)
         self._vsplit.add(self._treeview, stretch="always")
 
-        self._treeview.column("status", width=100, stretch=False)
+        self._treeview.column("pid", width=40)
+        self._treeview.column("status", width=100)
 
         self._treeview.heading("command", text="Command")
+        self._treeview.heading("pid", text="PID")
         self._treeview.heading("project", text="Project")
         self._treeview.heading("status", text="Status")
 
         self._text: tkinter.Text | None = None
         self._last_text: str | None = None
-
-        self._item_id_to_langservers_key: dict[str, tuple[Path, tuple[str, ...]]] = {}
 
         self._refresh_ui()
 
@@ -805,36 +813,30 @@ class LangserversTab(tabs.Tab):
         # just must make sure we don't eat too much cpu power
         self.after(300, self._refresh_ui)
 
-        for key, langserver in langservers.items():
-            if key not in self._item_id_to_langservers_key.values():
-                item_id = self._treeview.insert("", "end")
-                assert item_id not in self._item_id_to_langservers_key.keys()
-                self._item_id_to_langservers_key[item_id] = key
-
-        for item_id, key in list(self._item_id_to_langservers_key.items()):
-            if key in langservers:
-                self._treeview.item(
-                    item_id,
-                    values=(
-                        " ".join(map(utils.quote, key[1])),
-                        str(key[0]),
-                        langservers[key].get_status_string(),
-                    ),
-                )
-            else:
+        for item_id in list(self._treeview.get_children()):
+            if item_id not in (f"langserver_{id(ls)}" for ls in langservers):
                 self._treeview.delete(item_id)
-                del self._item_id_to_langservers_key[item_id]
 
-        assert sorted(langservers.keys()) == sorted(self._item_id_to_langservers_key.values())
+        for i, langserver in enumerate(langservers):
+            if not self._treeview.exists(f"langserver_{id(langserver)}"):
+                self._treeview.insert("", i, id=f"langserver_{id(langserver)}")
+            self._treeview.item(
+                f"langserver_{id(langserver)}",
+                values=(
+                    " ".join(map(utils.quote, langserver.command)),
+                    str(langserver.pid or "-"),
+                    str(langserver.project_root),
+                    langserver.status,
+                ),
+            )
 
         if self._text is not None:
             item_ids = self._treeview.selection()
-            if item_ids:
-                new_text = "\n".join(
-                    langservers[self._item_id_to_langservers_key[item_ids[0]]].stderr_lines
-                )
-            else:
-                new_text = ""
+            new_text = ""
+            for langserver in langservers:
+                if f"langserver_{id(langserver)}" in item_ids:
+                    new_text = "\n".join(langserver.stderr_lines)
+                    break
 
             if self._last_text != new_text:
                 self._text.config(state="normal")
@@ -842,6 +844,7 @@ class LangserversTab(tabs.Tab):
                 self._text.insert("end", new_text)
                 self._text.see("end")
                 self._text.config(state="disabled")
+                self._last_text = new_text
 
     def _select_langserver(self, junk: object) -> None:
         if self._text is None:
@@ -871,30 +874,9 @@ class LangserversTab(tabs.Tab):
 
     def _restart(self) -> None:
         item_ids = self._treeview.selection()
-        if not item_ids:
-            return
-
-        key = self._item_id_to_langservers_key[item_ids[0]]
-        if key in langservers:
-            langserver = langservers.pop(key)
-            tabs_opened = list(langserver.tabs_opened)
-            try:
-                langserver.process.kill()
-            except OSError:
-                pass
-        else:
-            tabs_opened = []
-
-        try:
-            langserver = start_langserver(key)
-        except (OSError, subprocess.CalledProcessError) as e:
-            messagebox.showerror(
-                "Error", "Langserver failed to start.", detail=f"{type(e).__name__}: {str(e)}"
-            )
-            return None
-        else:
-            for tab in tabs_opened:
-                langserver.open_tab(tab)
+        for langserver in langservers:
+            if f"langserver_{id(langserver)}" in item_ids:
+                langserver.restart()
 
     def on_focus(self) -> None:
         self._treeview.focus_set()
@@ -908,10 +890,15 @@ def show_langservers() -> None:
     get_tab_manager().add_tab(LangserversTab(get_tab_manager()))
 
 
+def restart_langservers() -> None:
+    for langserver in langservers:
+        langserver.restart()
+
+
 # Name includes langserver because in my experience, it sometimes shows up in
 # tk error messages without the full Python name.
 def _langserver_timer_callback() -> None:
-    for langserver in langservers.values():
+    for langserver in langservers:
         langserver.receive_data_and_handle_it()
 
     get_tab_manager().after(50, _langserver_timer_callback)
@@ -922,5 +909,8 @@ def setup() -> None:
     _langserver_timer_callback()
 
     menubar.get_menu("Langservers").add_command(
-        label="Show running langservers", command=show_langservers
+        label="Show langserver status", command=show_langservers
+    )
+    menubar.get_menu("Langservers").add_command(
+        label="Restart langservers", command=restart_langservers
     )

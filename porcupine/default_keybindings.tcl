@@ -29,7 +29,8 @@ event add "<<Menubar:View/Bigger Font>>" <$control_ish-plus>
 event add "<<Menubar:View/Smaller Font>>" <$control_ish-minus>
 event add "<<Menubar:View/Reset Font Size>>" <$control_ish-0>
 event add "<<Menubar:View/Focus/Active file>>" <$alt_ish-F>
-event add "<<Menubar:Langservers/Show running langservers>>" <$control_ish-p>
+event add "<<Menubar:Langservers/Show langserver status>>" <$control_ish-p>
+event add "<<Menubar:Langservers/Restart langservers>>" <$control_ish-r>
 
 # run plugin
 event add "<<Menubar:Run/Show//hide output>>" <F4>
