@@ -449,7 +449,6 @@ class LangServer:
         # rest of these need the langserver to be active
         if self.status != "Running":
             return
-        
 
         match lsp_event:
             case {"method": "textDocument/publishDiagnostics", "params": params}:
