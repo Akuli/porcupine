@@ -654,7 +654,10 @@ class LangServer:
                     "jsonrpc": "2.0",
                     "method": "textDocument/didChange",
                     "params": {
-                        "textDocument": {"uri": self.tabs_opened[tab].as_uri(), "version": next(self._counter)},
+                        "textDocument": {
+                            "uri": self.tabs_opened[tab].as_uri(),
+                            "version": next(self._counter),
+                        },
                         "contentChanges": [
                             {
                                 "range": {
