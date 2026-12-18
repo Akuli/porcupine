@@ -111,8 +111,7 @@ class NonBlockingIO:
                 break
 
     def write_message(self, body_json: dict[str, Any]) -> None:
-        body = json.dumps(body_json)
-        body_bytes = body.encode("utf-8")
+        body_bytes = json.dumps(body_json).encode("utf-8")
         self.stdin_queue.put(
             f"Content-Length: {len(body_bytes)}\r\n\r\n".encode("ascii") + body_bytes
         )
