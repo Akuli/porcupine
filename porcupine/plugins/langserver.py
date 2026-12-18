@@ -170,10 +170,7 @@ class NonBlockingIO:
         # character. That would produce two (or more?) invalid characters
         # instead of one correct character.
         *whole_lines, self._stderr_buffer = self._stderr_buffer.split(b"\n")
-        return [
-            line.rstrip(b"\r").decode("utf-8", errors="replace")
-            for line in whole_lines
-        ]
+        return [line.rstrip(b"\r").decode("utf-8", errors="replace") for line in whole_lines]
 
 
 def _position_tk2lsp(tk_position: str | list[int]) -> dict[str, int]:
@@ -270,11 +267,7 @@ class SpecialRequestID(enum.IntEnum):
 
 
 class LangServer:
-    def __init__(
-        self,
-        project_root: Path,
-        command: tuple[str, ...]
-    ) -> None:
+    def __init__(self, project_root: Path, command: tuple[str, ...]) -> None:
         self.project_root = project_root
         self.command = command
         self.status = "Not started yet"
@@ -598,7 +591,9 @@ class LangServer:
         if self._io is not None:
             if may_shutdown and not self.tabs_opened:
                 self.status = "Shutting down"
-                self._io.write_message({"jsonrpc": "2.0", "id": SpecialRequestID.SHUTDOWN, "method": "shutdown"})
+                self._io.write_message(
+                    {"jsonrpc": "2.0", "id": SpecialRequestID.SHUTDOWN, "method": "shutdown"}
+                )
             else:
                 self._io.write_message(
                     {
@@ -642,6 +637,7 @@ class LangServer:
 
     def request_hover(self, tab: tabs.FileTab, location: str) -> None:
         pass  # TODO: make this work again
+
     #        if tab.path is not None and self._lsp_client.state == lsp.ClientState.NORMAL:
     #            request_id = self._lsp_client.hover(
     #                lsp.TextDocumentPosition(
@@ -715,9 +711,7 @@ def get_or_start_langserver(tab: tabs.FileTab) -> LangServer | None:
 def switch_langservers(
     tab: tabs.FileTab, called_because_path_changed: bool, junk: object = None
 ) -> None:
-    old = next(
-        (langserver for langserver in langservers if tab in langserver.tabs_opened), None
-    )
+    old = next((langserver for langserver in langservers if tab in langserver.tabs_opened), None)
     new = get_or_start_langserver(tab)
 
     if old is not None and new is not None and old is new and called_because_path_changed:
@@ -832,7 +826,7 @@ class LangserversTab(tabs.Tab):
                     " ".join(map(utils.quote, langserver.command)),
                     str(langserver.pid or "-"),
                     str(langserver.project_root),
-                    langserver.status
+                    langserver.status,
                 ),
             )
 
