@@ -297,6 +297,10 @@ class LangServer:
         # keep track of them to handle renames properly.
         self.tabs_opened: dict[tabs.FileTab, Path] = {}
 
+    @property
+    def pid(self) -> int | None:
+        return self._process.pid if self._process else None
+
     def restart(self) -> None:
         if self._process is not None:
             self._process.kill()
@@ -693,10 +697,14 @@ def get_or_start_langserver(tab: tabs.FileTab) -> LangServer | None:
 
     for langserver in langservers:
         if langserver.project_root == project_root and langserver.command == command:
-            if langserver.status == "Exited with 0":
+            # Refactoring note: It's tempting to keep around langservers that
+            # exited due to some error, but then keeping track of open tabs
+            # gets more complicated. You would need to find tabs that used to
+            # be opened in other langservers with the same project root and
+            # command, avoiding closed/destroyed tabs.
+            if langserver.status != "Initializing" and langserver.status != "Running":
                 langserver.restart()
-            if langserver.status == "Initializing" or langserver.status == "Running":
-                return langserver
+            return langserver
 
     langserver = LangServer(project_root, command)
     langserver.restart()
@@ -787,16 +795,18 @@ class LangserversTab(tabs.Tab):
 
         self._treeview = ttk.Treeview(
             self._vsplit,
-            columns=("command", "project", "status"),
+            columns=("command", "pid", "project", "status"),
             show="headings",
             selectmode="browse",
         )
         self._treeview.bind("<<TreeviewSelect>>", self._select_langserver)
         self._vsplit.add(self._treeview, stretch="always")
 
+        self._treeview.column("pid", width=40)
         self._treeview.column("status", width=100)
 
         self._treeview.heading("command", text="Command")
+        self._treeview.heading("pid", text="PID")
         self._treeview.heading("project", text="Project")
         self._treeview.heading("status", text="Status")
 
@@ -821,6 +831,7 @@ class LangserversTab(tabs.Tab):
                 f"langserver_{id(langserver)}",
                 values=(
                     " ".join(map(utils.quote, langserver.command)),
+                    str(langserver.pid or "-"),
                     str(langserver.project_root),
                     langserver.status
                 ),
@@ -886,6 +897,11 @@ def show_langservers() -> None:
     get_tab_manager().add_tab(LangserversTab(get_tab_manager()))
 
 
+def restart_langservers() -> None:
+    for langserver in langservers:
+        langserver.restart()
+
+
 # Name includes langserver because in my experience, it sometimes shows up in
 # tk error messages without the full Python name.
 def _langserver_timer_callback() -> None:
@@ -900,8 +916,8 @@ def setup() -> None:
     _langserver_timer_callback()
 
     menubar.get_menu("Langservers").add_command(
-        label="Show running langservers", command=show_langservers
+        label="Show langserver status", command=show_langservers
     )
-#    menubar.get_menu("Langservers").add_command(
-#        label="Restart all langservers", command=restart_all
-#    )
+    menubar.get_menu("Langservers").add_command(
+        label="Restart langservers", command=restart_langservers
+    )
