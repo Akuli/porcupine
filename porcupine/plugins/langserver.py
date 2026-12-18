@@ -141,7 +141,9 @@ class NonBlockingIO:
             return bytes(buf)
         else:
             assert self._process.stderr is not None
-            return self._process.stderr.read(CHUNK_SIZE) or b""
+            x = self._process.stderr.read(CHUNK_SIZE) or b""
+            x and print(x)
+            return x
 
     def read_messages(self) -> list[dict[str, Any]]:
         result = []
@@ -315,7 +317,7 @@ class LangServer:
             )
         except (OSError, subprocess.CalledProcessError) as e:
             self.status = "Failed to start"
-            self.stderr_lines.extend(f"{type(e).__name__}: {e}")
+            self.stderr_lines.append(f"{type(e).__name__}: {e}")
             return
 
         self._io = NonBlockingIO(self._process)
@@ -344,28 +346,25 @@ class LangServer:
 
     # returns whether this should be ran again
     def receive_data_and_handle_it(self) -> None:
-        if self._process is None:
-            return
+        if self._process is not None:
+            exit_code = self._process.poll()
+            if exit_code is not None:
+                # it died
+                if exit_code < 0:
+                    self.status = f"Killed by signal {-exit_code}"
+                else:
+                    self.status = f"Exited with {exit_code}"
+                self._process = None
 
-        exit_code = self._process.poll()
-        if exit_code is not None:
-            # it died
-            if exit_code < 0:
-                self.status = f"Killed by signal {-exit_code}"
-            else:
-                self.status = f"Exited with {exit_code}"
-            self._process = None
-            self._io = None
-            return
+        # Read output even after the process quits, so that we get all of it
+        if self._io is not None:
+            for json_message in self._io.read_messages():
+                try:
+                    self._handle_lsp_event(json_message)
+                except Exception as e:
+                    global_log.exception("error while handling langserver event")
 
-        assert self._io is not None
-        for json_message in self._io.read_messages():
-            try:
-                self._handle_lsp_event(json_message)
-            except Exception as e:
-                global_log.exception("error while handling langserver event")
-
-        self.stderr_lines.extend(self._io.read_stderr_lines())
+            self.stderr_lines.extend(self._io.read_stderr_lines())
 
     def _send_tab_opened_message(self, tab: tabs.FileTab) -> None:
         config = tab.settings.get("langserver", Optional[LangServerConfig])
@@ -416,6 +415,7 @@ class LangServer:
 
             case {"id": SpecialRequestID.SHUTDOWN}:
                 self._io.write_message({"jsonrpc": "2.0", "method": "exit"})
+                self.status = "Exiting"
                 return
 
         # TODO: get nice quitting to work again
@@ -651,13 +651,13 @@ class LangServer:
         # No need to worry about missing changes. If the langserver hasn't started
         # yet, it will receive the actual content of the file once it starts.
         assert tab.path is not None
-        if self._io is not None:
+        if self._io is not None and tab in self.tabs_opened:
             self._io.write_message(
                 {
                     "jsonrpc": "2.0",
                     "method": "textDocument/didChange",
                     "params": {
-                        "textDocument": {"uri": tab.path.as_uri(), "version": next(self._counter)},
+                        "textDocument": {"uri": self.tabs_opened[tab].as_uri(), "version": next(self._counter)},
                         "contentChanges": [
                             {
                                 "range": {
